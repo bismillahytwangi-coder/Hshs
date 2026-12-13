@@ -2,11 +2,9 @@ name: Build IDX Signal Tracker APK
 
 on:
   push:
-    branches:
-      - main
-      - master
+    branches: [main, master]
     paths:
-      - 'IDX-Signal-Tracker-V2.zip'
+      - '**.zip'
       - '.github/workflows/build-apk.yml'
   workflow_dispatch:
 
@@ -28,32 +26,76 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Gradle 8.10
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.10'
+          gradle-version: '8.10.2'
 
-      - name: Extract Android project from ZIP
+      - name: Extract and locate Android project
+        id: project
+        shell: bash
         run: |
-          test -f IDX-Signal-Tracker-V2.zip
-          unzip -q IDX-Signal-Tracker-V2.zip -d extracted
-          test -f extracted/IDX-Signal-Tracker-V2/android-app/settings.gradle.kts
-          test -f extracted/IDX-Signal-Tracker-V2/android-app/app/build.gradle.kts
+          set -euo pipefail
+
+          ZIP_FILE=""
+          if [ -f "android-app-v3 (1).zip" ]; then
+            ZIP_FILE="android-app-v3 (1).zip"
+          elif [ -f "android-app-v3.zip" ]; then
+            ZIP_FILE="android-app-v3.zip"
+          elif [ -f "IDX-Signal-Tracker-V2.zip" ]; then
+            ZIP_FILE="IDX-Signal-Tracker-V2.zip"
+          else
+            ZIP_FILE="$(find . -maxdepth 1 -type f -iname '*.zip' -printf '%f\n' | head -n 1)"
+          fi
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: Tidak ditemukan file ZIP di root repository."
+            ls -la
+            exit 1
+          fi
+
+          echo "Using ZIP: $ZIP_FILE"
+          mkdir -p extracted
+          unzip -q "$ZIP_FILE" -d extracted
+
+          SETTINGS_FILE="$(find extracted -type f \( -name settings.gradle -o -name settings.gradle.kts \) | head -n 1)"
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "ERROR: settings.gradle(.kts) tidak ditemukan di dalam ZIP."
+            find extracted -maxdepth 4 -type f | head -n 100
+            exit 1
+          fi
+
+          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
+          if [ ! -f "$PROJECT_DIR/app/build.gradle" ] && [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
+            echo "ERROR: app/build.gradle(.kts) tidak ditemukan pada root proyek: $PROJECT_DIR"
+            find "$PROJECT_DIR" -maxdepth 4 -type f | head -n 100
+            exit 1
+          fi
+
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Android project root: $PROJECT_DIR"
 
       - name: Build Debug APK
-        working-directory: extracted/IDX-Signal-Tracker-V2/android-app
+        working-directory: ${{ steps.project.outputs.project_dir }}
         run: gradle assembleDebug --no-daemon --stacktrace
 
       - name: Prepare APK artifact
+        shell: bash
         run: |
+          set -euo pipefail
+          APK="$(find '${{ steps.project.outputs.project_dir }}' -type f -path '*/build/outputs/apk/debug/*.apk' | head -n 1)"
+          if [ -z "$APK" ]; then
+            echo "ERROR: APK debug tidak ditemukan setelah build."
+            exit 1
+          fi
           mkdir -p dist
-          cp extracted/IDX-Signal-Tracker-V2/android-app/app/build/outputs/apk/debug/app-debug.apk \
-             dist/IDX-Signal-Tracker-V2.apk
+          cp "$APK" dist/IDX-Signal-Tracker-V3-debug.apk
+          ls -lh dist/
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: IDX-Signal-Tracker-V2-APK
-          path: dist/IDX-Signal-Tracker-V2.apk
+          name: IDX-Signal-Tracker-APK
+          path: dist/IDX-Signal-Tracker-V3-debug.apk
           if-no-files-found: error
           retention-days: 14
